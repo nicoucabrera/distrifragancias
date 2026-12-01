@@ -1,9 +1,20 @@
 import { NextResponse } from 'next/server';
-import { pool, ensureWinnersTable } from '@/lib/db';
+import { pool, ensureSchema } from '@/lib/db';
+import {
+  discountQuantitySchema,
+  lotteryWinnersSchema,
+  manualDiscountSchema,
+} from '@/lib/schemas';
+
+/**
+ * Lottery discounts expire at the end of the day they were generated
+ * (filter on read); manual discounts stay until explicitly cleared.
+ * Note: CURDATE() uses the database session timezone.
+ */
 
 export async function GET() {
   try {
-    await ensureWinnersTable();
+    await ensureSchema();
 
     const [rows] = await pool.query(`
       SELECT 
@@ -19,6 +30,7 @@ export async function GET() {
         quantity,
         is_manual as isManual
       FROM discounted_winners
+      WHERE is_manual = TRUE OR DATE(created_at) = CURDATE()
       ORDER BY is_manual ASC, created_at DESC
     `);
 
@@ -35,19 +47,28 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    await ensureWinnersTable();
+    await ensureSchema();
 
-    const body = await req.json();
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid JSON body' },
+        { status: 400 }
+      );
+    }
 
     // Manual discount: add a single product to daily discounts
-    if (body.manual === true) {
-      const product = body.product;
-      if (!product?.id || !product?.discountUsdt) {
+    if (body && typeof body === 'object' && !Array.isArray(body) && (body as any).manual === true) {
+      const parsed = manualDiscountSchema.safeParse(body);
+      if (!parsed.success) {
         return NextResponse.json(
           { error: 'Missing product or discountUsdt for manual discount' },
           { status: 400 }
         );
       }
+      const product = parsed.data.product;
 
       // Check if this product already has a discount (manual or lottery)
       const [existing] = await pool.query(
@@ -61,7 +82,7 @@ export async function POST(req: Request) {
         );
       }
 
-      const discountUsdt = parseFloat(product.discountUsdt);
+      const discountUsdt = parseFloat(String(product.discountUsdt).replace(',', '.'));
       const discountPesos = product.discountPesos ?? 0;
       const finalUsdt = product.finalUsdt ?? '0';
       const finalPesos = product.finalPesos ?? 0;
@@ -92,33 +113,55 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, manual: true });
     }
 
-    // Lottery mode: delete only lottery discounts, preserve manual ones
-    await pool.query('DELETE FROM discounted_winners WHERE is_manual = FALSE');
-
-    // Insert new lottery winners
-    for (const product of body) {
-      await pool.query(
-        `
-        INSERT INTO discounted_winners (
-          product_id, marca, nombre, usdt, pesos,
-          discount_usdt, discount_pesos, final_usdt, final_pesos,
-          quantity, is_manual
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE)
-        `,
-        [
-          product.id?.toString(),
-          product.marca,
-          product.nombre,
-          product.usdt,
-          product.pesos,
-          product.discountUsdt,
-          product.discountPesos,
-          product.finalUsdt,
-          product.finalPesos,
-          product.quantity ?? 0,
-        ]
+    // Lottery mode: the body must be an array of winners — validate BEFORE
+    // touching the database so a malformed request can never wipe the draw.
+    const parsedWinners = lotteryWinnersSchema.safeParse(body);
+    if (!parsedWinners.success) {
+      return NextResponse.json(
+        { error: 'Body must be an array of lottery winners' },
+        { status: 400 }
       );
+    }
+
+    // Replace the lottery set atomically: manual discounts are preserved and
+    // a failing insert rolls back instead of leaving the table half-wiped.
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+
+      await conn.query('DELETE FROM discounted_winners WHERE is_manual = FALSE');
+
+      for (const product of parsedWinners.data) {
+        await conn.query(
+          `
+          INSERT INTO discounted_winners (
+            product_id, marca, nombre, usdt, pesos,
+            discount_usdt, discount_pesos, final_usdt, final_pesos,
+            quantity, is_manual
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE)
+          `,
+          [
+            product.id?.toString(),
+            product.marca,
+            product.nombre,
+            product.usdt,
+            product.pesos,
+            product.discountUsdt,
+            product.discountPesos,
+            product.finalUsdt,
+            product.finalPesos,
+            product.quantity ?? 0,
+          ]
+        );
+      }
+
+      await conn.commit();
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
     }
 
     return NextResponse.json({ success: true });
@@ -134,18 +177,19 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   try {
-    await ensureWinnersTable();
+    await ensureSchema();
 
     const body = await req.json();
-    const productId = body.productId?.toString();
-    const quantity = Number(body.quantity ?? -1);
 
-    if (!productId || quantity < 0) {
+    const parsed = discountQuantitySchema.safeParse(body);
+    if (!parsed.success) {
       return NextResponse.json(
         { error: 'Invalid product or quantity' },
         { status: 400 }
       );
     }
+    const productId = parsed.data.productId.toString();
+    const quantity = parsed.data.quantity;
 
     const [result] = await pool.query(
       'UPDATE discounted_winners SET quantity = ? WHERE product_id = ?',
@@ -168,7 +212,7 @@ export async function PATCH(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
-    await ensureWinnersTable();
+    await ensureSchema();
 
     const url = new URL(req.url);
     const productId = url.searchParams.get('productId');

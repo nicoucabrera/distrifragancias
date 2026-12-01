@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -10,6 +10,8 @@ import { useCart } from '@/lib/cart-context';
 import { useRate } from '@/lib/rate-context';
 import { authFetch } from '@/lib/auth-client';
 import { useAdmin } from '@/lib/admin-context';
+import { DISCOUNTS_CHANGED_EVENT } from '@/lib/events';
+import { toast } from 'sonner';
 
 export function DiscountSection() {
   const [discountedProducts, setDiscountedProducts] = useState<DiscountedPerfume[]>([]);
@@ -17,25 +19,33 @@ export function DiscountSection() {
   const { rate } = useRate();
   const { requireAdmin } = useAdmin();
 
-  useEffect(() => {
-    async function loadDiscounts() {
-      try {
-        const response = await fetch('/api/discounted-products', { cache: 'no-store' });
-        if (!response.ok) {
-          const body = await response.text();
-          throw new Error(`Failed to load discounts: ${response.status} ${body}`);
-        }
-        const saved: DiscountedPerfume[] = await response.json();
-        if (Array.isArray(saved)) {
-          setDiscountedProducts(saved);
-        }
-      } catch (error) {
-        console.error('Error loading discounted products:', error);
+  const loadDiscounts = useCallback(async () => {
+    try {
+      const response = await fetch('/api/discounted-products', { cache: 'no-store' });
+      if (!response.ok) {
+        const body = await response.text();
+        throw new Error(`Failed to load discounts: ${response.status} ${body}`);
       }
+      const saved: DiscountedPerfume[] = await response.json();
+      if (Array.isArray(saved)) {
+        setDiscountedProducts(saved);
+      }
+    } catch (error) {
+      console.error('Error loading discounted products:', error);
     }
-
-    loadDiscounts();
   }, []);
+
+  useEffect(() => {
+    loadDiscounts();
+
+    // Refresh when another component changes the discounts (e.g. a manual
+    // discount added from the perfume search).
+    const onChanged = () => {
+      void loadDiscounts();
+    };
+    window.addEventListener(DISCOUNTS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(DISCOUNTS_CHANGED_EVENT, onChanged);
+  }, [loadDiscounts]);
 
   const loadValidPerfumes = async () => {
     const params = new URLSearchParams();
@@ -47,11 +57,12 @@ export function DiscountSection() {
       throw new Error(`Failed to load valid perfumes: ${response.status}`);
     }
     const data = await response.json();
-    if (!Array.isArray(data)) {
+    if (!Array.isArray(data?.items)) {
       throw new Error('Invalid perfume response');
     }
+    const items = data.items as Perfume[];
 
-    return (data as Perfume[]).map((perfume) => ({
+    return items.map((perfume) => ({
       ...perfume,
       id: perfume.id ?? `${perfume.marca}::${perfume.nombre}`,
     }));
@@ -86,6 +97,7 @@ export function DiscountSection() {
     if (!response.ok) {
       const body = await response.text();
       console.error(`Failed to update discounted product quantity: ${response.status} ${body}`);
+      toast.error('No se pudo actualizar el stock del descuento');
       return false;
     }
 
@@ -155,12 +167,17 @@ export function DiscountSection() {
       }
     } catch (error) {
       console.error('Error generating discounted products:', error);
+      toast.error('No se pudieron generar los descuentos');
     }
   };
 
   const clearDiscounts = async () => {
     const ok = await requireAdmin();
     if (!ok) return;
+
+    if (!window.confirm('¿Eliminar todos los descuentos del día? Incluye los descuentos manuales.')) {
+      return;
+    }
 
     try {
       const response = await authFetch('/api/discounted-products?all=true', { method: 'DELETE' });
@@ -171,6 +188,7 @@ export function DiscountSection() {
       setDiscountedProducts([]);
     } catch (error) {
       console.error('Error clearing discounts:', error);
+      toast.error('No se pudieron limpiar los descuentos');
     }
   };
 

@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
-import { pool, queryWithRetry, ensurePerfumesTable } from '@/lib/db';
-import { getUsdtNumericSqlExpression } from '@/lib/price-utils';
+import { pool, ensureSchema } from '@/lib/db';
+import {
+  EXCHANGE_RATE_MAX,
+  EXCHANGE_RATE_MIN,
+  getUsdtNumericSqlExpression,
+  parseExchangeRate,
+} from '@/lib/price-utils';
+import { bulkPriceSchema, productCreateSchema, productUpdateSchema } from '@/lib/schemas';
 
 function normalizeUsdt(value: string) {
   const parsed = parseFloat(value.replace(',', '.'));
@@ -19,21 +25,9 @@ function resolvePerfumeId(perfume: { id?: number | string; marca: string; nombre
   }
   return `${perfume.marca}::${perfume.nombre}`;
 }
-
-function getIdFromBody(body: any) {
-  if (body.id == null) return null;
-  if (typeof body.id === 'number') return body.id;
-  if (typeof body.id === 'string' && body.id.trim() !== '') {
-    const numeric = Number(body.id);
-    if (!Number.isNaN(numeric)) return numeric;
-    return body.id;
-  }
-  return null;
-}
-
 export async function GET(request: Request) {
   try {
-    await ensurePerfumesTable();
+    await ensureSchema();
     const hasId = await tableHasIdColumn();
     const url = new URL(request.url);
     const search = url.searchParams.get('search')?.trim() ?? '';
@@ -71,6 +65,18 @@ export async function GET(request: Request) {
     const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const selectColumns = hasId ? 'id, ' : '';
     const query = `SELECT ${selectColumns}MARCA as marca, NOMBRE as nombre, USDT as usdt, PESOS as pesos FROM PERFUMES ${whereClause} ORDER BY MARCA, NOMBRE LIMIT ? OFFSET ?`;
+
+    // Server-side total so the UI can report the real catalog size instead
+    // of the current page's row count.
+    const [countRows] = await pool.query(
+      `SELECT COUNT(*) as total FROM PERFUMES ${whereClause}`,
+      params,
+    );
+    const total =
+      Array.isArray(countRows) && countRows.length > 0
+        ? Number((countRows[0] as any).total || 0)
+        : 0;
+
     params.push(limit, offset);
 
     const [rows] = await pool.query(query, params);
@@ -82,7 +88,7 @@ export async function GET(request: Request) {
       pesos: perfume.pesos,
     }));
 
-    return NextResponse.json(perfumes);
+    return NextResponse.json({ items: perfumes, total });
   } catch (error) {
     console.error('Failed to load perfumes:', error);
     return NextResponse.json({ error: 'No se pudo cargar el catálogo de perfumes.' }, { status: 500 });
@@ -91,15 +97,20 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    await ensurePerfumesTable();
+    await ensureSchema();
     const hasId = await tableHasIdColumn();
     const body = await request.json();
-    const marca = String(body.marca || '').trim();
-    const nombre = String(body.nombre || '').trim();
-    const usdt = normalizeUsdt(String(body.usdt || '').trim());
-    const pesos = parseInt(body.pesos, 10);
 
-    if (!marca || !nombre || !usdt || Number.isNaN(pesos) || pesos < 0) {
+    const parsed = productCreateSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Datos inválidos. Marca, nombre, USDT y pesos son obligatorios.' }, { status: 400 });
+    }
+    const marca = parsed.data.marca;
+    const nombre = parsed.data.nombre;
+    const usdt = normalizeUsdt(parsed.data.usdt);
+    const pesos = parsed.data.pesos;
+
+    if (!usdt) {
       return NextResponse.json({ error: 'Datos inválidos. Marca, nombre, USDT y pesos son obligatorios.' }, { status: 400 });
     }
 
@@ -110,10 +121,9 @@ export async function POST(request: Request) {
 
     let responseId: string | number = `${marca}::${nombre}`;
     if (hasId) {
-      const [maxRows] = await pool.query('SELECT MAX(id) as maxId FROM PERFUMES');
-      const maxId = Array.isArray(maxRows) && maxRows.length > 0 ? Number((maxRows[0] as any).maxId || 0) : 0;
-      responseId = maxId + 1;
-      await pool.query('INSERT INTO PERFUMES (id, marca, nombre, usdt, pesos) VALUES (?, ?, ?, ?, ?)', [responseId, marca, nombre, usdt, pesos]);
+      // id is AUTO_INCREMENT: let MySQL assign it (no MAX(id)+1 race).
+      const [result] = await pool.query('INSERT INTO PERFUMES (marca, nombre, usdt, pesos) VALUES (?, ?, ?, ?)', [marca, nombre, usdt, pesos]);
+      responseId = (result as any).insertId;
     } else {
       await pool.query('INSERT INTO PERFUMES (marca, nombre, usdt, pesos) VALUES (?, ?, ?, ?)', [marca, nombre, usdt, pesos]);
     }
@@ -127,22 +137,69 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    await ensurePerfumesTable();
-    const body = await request.json();
-    const factor = parseFloat(String(body.factor).replace(',', '.'));
+    await ensureSchema();
+    const rawBody = await request.json();
 
-    if (Number.isNaN(factor) || factor <= 0) {
-      return NextResponse.json({ error: 'El monto a multiplicar es inválido.' }, { status: 400 });
+    const parsed = bulkPriceSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: 'El monto a multiplicar es inválido.' },
+        { status: 400 },
+      );
     }
 
-    const [result] = await queryWithRetry(
-      `UPDATE PERFUMES SET PESOS = ROUND(${getUsdtNumericSqlExpression()} * ?)`,
-      [factor],
-    );
+    const factor =
+      typeof parsed.data.factor === 'number'
+        ? parsed.data.factor
+        : parseExchangeRate(String(parsed.data.factor));
 
-    const affectedRows = (result as any).affectedRows ?? 0;
+    if (
+      !Number.isFinite(factor) ||
+      factor < EXCHANGE_RATE_MIN ||
+      factor > EXCHANGE_RATE_MAX
+    ) {
+      return NextResponse.json(
+        { error: 'El monto a multiplicar es inválido.' },
+        { status: 400 },
+      );
+    }
 
-    return NextResponse.json({ updated: affectedRows, factor });
+    // Preview mode: report how many rows a real run would touch.
+    if (parsed.data.dryRun === true) {
+      const [countRows] = await pool.query(
+        'SELECT COUNT(*) as total FROM PERFUMES',
+      );
+      const total =
+        Array.isArray(countRows) && countRows.length > 0
+          ? Number((countRows[0] as any).total || 0)
+          : 0;
+      return NextResponse.json({ dryRun: true, total, factor });
+    }
+
+    await ensureSchema();
+
+    // Rewrite of every price: single transaction with an audit row, so a
+    // failure never leaves a half-applied update and every run is traceable.
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [result] = await conn.query(
+        `UPDATE PERFUMES SET PESOS = ROUND(${getUsdtNumericSqlExpression()} * ?)`,
+        [factor],
+      );
+      const affectedRows = (result as any).affectedRows ?? 0;
+      await conn.query(
+        'INSERT INTO price_update_log (factor, affected_rows) VALUES (?, ?)',
+        [factor, affectedRows],
+      );
+      await conn.commit();
+      return NextResponse.json({ updated: affectedRows, factor });
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
+    }
   } catch (error) {
     console.error('Failed to bulk update prices:', error);
     return NextResponse.json({ error: 'No se pudieron actualizar los precios.' }, { status: 500 });
@@ -151,16 +208,21 @@ export async function PATCH(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    await ensurePerfumesTable();
+    await ensureSchema();
     const hasId = await tableHasIdColumn();
     const body = await request.json();
-    const rawId = getIdFromBody(body);
-    const marca = String(body.marca || '').trim();
-    const nombre = String(body.nombre || '').trim();
-    const usdt = normalizeUsdt(String(body.usdt || '').trim());
-    const pesos = parseInt(body.pesos, 10);
 
-    if (!rawId || !marca || !nombre || !usdt || Number.isNaN(pesos) || pesos < 0) {
+    const parsed = productUpdateSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Datos inválidos. Marca, nombre, USDT y pesos son obligatorios.' }, { status: 400 });
+    }
+    const rawId = parsed.data.id;
+    const marca = parsed.data.marca;
+    const nombre = parsed.data.nombre;
+    const usdt = normalizeUsdt(parsed.data.usdt);
+    const pesos = parsed.data.pesos;
+
+    if (!usdt) {
       return NextResponse.json({ error: 'Datos inválidos. Marca, nombre, USDT y pesos son obligatorios.' }, { status: 400 });
     }
 
@@ -200,5 +262,47 @@ export async function PUT(request: Request) {
   } catch (error) {
     console.error('Failed to update perfume:', error);
     return NextResponse.json({ error: 'No se pudo actualizar el perfume en la base de datos.' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    await ensureSchema();
+    const hasId = await tableHasIdColumn();
+    const url = new URL(request.url);
+    const rawId = url.searchParams.get('id');
+
+    if (!rawId) {
+      return NextResponse.json({ error: 'ID inválido para eliminación.' }, { status: 400 });
+    }
+
+    let whereClause = '';
+    let params: Array<string | number> = [];
+
+    if (rawId.includes('::')) {
+      // Synthetic id for rows without an id column: marca::nombre.
+      const [marca, ...rest] = rawId.split('::');
+      whereClause = 'MARCA = ? AND NOMBRE = ?';
+      params = [marca, rest.join('::')];
+    } else {
+      const numericId = Number(rawId);
+      if (hasId && !Number.isNaN(numericId)) {
+        whereClause = 'id = ?';
+        params = [numericId];
+      } else {
+        return NextResponse.json({ error: 'ID inválido para eliminación.' }, { status: 400 });
+      }
+    }
+
+    const [result] = await pool.query(`DELETE FROM PERFUMES WHERE ${whereClause}`, params);
+    const affectedRows = (result as any).affectedRows ?? 0;
+    if (affectedRows === 0) {
+      return NextResponse.json({ error: 'Producto no encontrado.' }, { status: 404 });
+    }
+
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error('Failed to delete perfume:', error);
+    return NextResponse.json({ error: 'No se pudo eliminar el perfume de la base de datos.' }, { status: 500 });
   }
 }

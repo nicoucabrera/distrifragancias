@@ -20,6 +20,77 @@ export function formatUsdt(value: number): string {
   return value.toFixed(2).replace('.', ',');
 }
 
+// ── Exchange Rate Parsing ────────────────────────────────────
+
+/** Plausible bounds for ARS per USDT. Guards against catastrophic typos. */
+export const EXCHANGE_RATE_MIN = 10;
+export const EXCHANGE_RATE_MAX = 100_000;
+
+/**
+ * Parse an exchange-rate input following es-AR conventions
+ * (`.` = thousands grouping, `,` = decimal) while still accepting
+ * plain dot-decimal input.
+ *
+ * The critical case: "1.550" means one thousand five hundred fifty,
+ * NOT 1.55 — a plain parseFloat would silently destroy every price
+ * derived from the rate.
+ */
+export function parseExchangeRate(value: string): number {
+  const raw = value.trim().replace(/\s/g, '');
+  if (!raw) return NaN;
+
+  const lastComma = raw.lastIndexOf(',');
+  const lastDot = raw.lastIndexOf('.');
+  let normalized: string;
+
+  if (lastComma >= 0 && lastDot >= 0) {
+    // Both separators present: the one appearing last is the decimal
+    // separator, the other groups thousands ("1.550,50" / "1,550.50").
+    normalized =
+      lastComma > lastDot
+        ? raw.replace(/\./g, '').replace(',', '.')
+        : raw.replace(/,/g, '');
+  } else if (lastComma >= 0 || lastDot >= 0) {
+    const separator = lastComma >= 0 ? ',' : '.';
+    const parts = raw.split(separator);
+    const hasGrouping =
+      parts.length === 2 &&
+      parts[0].length >= 1 &&
+      parts[0].length <= 3 &&
+      parts[1].length === 3;
+
+    if (hasGrouping) {
+      // "1.550" / "1,550" -> 1550
+      normalized = parts[0] + parts[1];
+    } else if (parts.length === 2) {
+      normalized = parts[0] + '.' + parts[1];
+    } else {
+      // Multiple separators: last one is decimal, the rest group thousands.
+      const intPart = raw.slice(0, separator === ',' ? lastComma : lastDot);
+      const decPart = raw.slice((separator === ',' ? lastComma : lastDot) + 1);
+      normalized = intPart.replace(/,/g, '').replace(/\./g, '') + '.' + decPart;
+    }
+  } else {
+    normalized = raw;
+  }
+
+  return parseFloat(normalized);
+}
+
+/**
+ * Validate an exchange-rate input. Returns an error message or null if valid.
+ */
+export function validateExchangeRate(value: string): string | null {
+  const parsed = parseExchangeRate(value);
+  if (Number.isNaN(parsed)) {
+    return 'Ingresá un monto válido mayor a 0.';
+  }
+  if (parsed < EXCHANGE_RATE_MIN || parsed > EXCHANGE_RATE_MAX) {
+    return `El monto debe estar entre ${EXCHANGE_RATE_MIN} y ${EXCHANGE_RATE_MAX.toLocaleString('es-AR')} ARS por USDT.`;
+  }
+  return null;
+}
+
 /**
  * Parse a USDT string and return formatted, or empty string if invalid.
  */
@@ -78,6 +149,26 @@ export function calculatePrices(
     commissionUsdt,
     totalUsdt,
   };
+}
+
+/**
+ * USDT value of the retail plus. Single source of truth shared by the cart
+ * total and the copied quote so both always show the same number.
+ */
+export function retailPlusToUsdt(
+  retailPlusPesos: number,
+  exchangeRate: number,
+): number {
+  if (retailPlusPesos <= 0 || exchangeRate <= 0) return 0;
+  return retailPlusPesos / exchangeRate;
+}
+
+/**
+ * Render a commission rate as a label, e.g. 0.15 -> "15%".
+ * Derived from the rate — never hardcoded.
+ */
+export function formatPercent(rate: number): string {
+  return `${Math.round(rate * 100)}%`;
 }
 
 // ── Discount Calculations ────────────────────────────────────
@@ -171,10 +262,13 @@ export function generateQuoteText(
   clientInfo: { nombre: string; tel: string },
   commissionRate: number,
   retailPlusPesos: number,
+  exchangeRate: number = 0,
 ): string {
   const prices = calculatePrices(items, commissionRate, retailPlusPesos);
   const date = new Date().toLocaleDateString('es-AR');
-  const ratePercent = commissionRate === 0.30 ? '30%' : '15%';
+  const ratePercent = formatPercent(commissionRate);
+  const totalUsdt =
+    prices.totalUsdt + retailPlusToUsdt(retailPlusPesos, exchangeRate);
 
   let text = `━━━━━━━━━━━━━━━━━━━━━━\n`;
   text += `DISTRIFRAGANCIAS\n`;
@@ -207,7 +301,7 @@ export function generateQuoteText(
   }
   text += `────────────────────────\n`;
   text += `TOTAL: $${prices.totalPesos.toLocaleString('es-AR')}\n`;
-  text += `TOTAL USDT: ${formatUsdt(prices.totalUsdt)}\n`;
+  text += `TOTAL USDT: ${formatUsdt(totalUsdt)}\n`;
   text += `━━━━━━━━━━━━━━━━━━━━━━\n`;
   text += `Gracias por su compra!\n`;
 

@@ -1,25 +1,14 @@
 'use client';
 
-import { useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useCart } from '@/lib/cart-context';
 import { User, Phone } from 'lucide-react';
 
 export function ClientForm() {
+  // Bound directly to the cart context: loading a saved quote updates the
+  // form immediately (no duplicated local state to drift out of sync).
   const { clientInfo, setClientInfo } = useCart();
-  const [nombre, setNombre] = useState(clientInfo.nombre);
-  const [tel, setTel] = useState(clientInfo.tel);
-
-  const handleNombreChange = (value: string) => {
-    setNombre(value);
-    setClientInfo({ ...clientInfo, nombre: value });
-  };
-
-  const handleTelChange = (value: string) => {
-    setTel(value);
-    setClientInfo({ ...clientInfo, tel: value });
-  };
 
   return (
     <div className="bg-card rounded-xl border border-border p-4 sm:p-6 shadow-sm">
@@ -35,8 +24,8 @@ export function ClientForm() {
           <Input
             id="nombre"
             placeholder="Ingrese el nombre del cliente"
-            value={nombre}
-            onChange={(e) => handleNombreChange(e.target.value)}
+            value={clientInfo.nombre}
+            onChange={(e) => setClientInfo({ ...clientInfo, nombre: e.target.value })}
             className="bg-background"
           />
         </div>
@@ -50,8 +39,8 @@ export function ClientForm() {
               id="tel"
               type="tel"
               placeholder="Ej: +54 9 11 1234-5678"
-              value={tel}
-              onChange={(e) => handleTelChange(e.target.value)}
+              value={clientInfo.tel}
+              onChange={(e) => setClientInfo({ ...clientInfo, tel: e.target.value })}
               className="bg-background pl-10"
             />
           </div>

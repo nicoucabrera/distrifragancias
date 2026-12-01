@@ -4,12 +4,15 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useCart } from '@/lib/cart-context';
+import { useAdmin } from '@/lib/admin-context';
+import { toast } from 'sonner';
 import {
   Bookmark,
   BookmarkCheck,
   Trash2,
   ShoppingBag,
   Loader2,
+  Lock,
 } from 'lucide-react';
 
 export function SavedQuotesPanel() {
@@ -21,26 +24,44 @@ export function SavedQuotesPanel() {
     deleteQuote,
     items,
   } = useCart();
+  const { isAdmin } = useAdmin();
 
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!isAdmin) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     loadSavedQuotes().finally(() => setLoading(false));
-  }, [loadSavedQuotes]);
+  }, [isAdmin, loadSavedQuotes]);
 
   const handleSave = async () => {
     setSaving(true);
-    await saveCurrentQuote();
+    const ok = await saveCurrentQuote();
     setSaving(false);
+    if (!ok) {
+      toast.error('No se pudo guardar el presupuesto');
+    }
   };
 
   const handleLoad = (quote: typeof savedQuotes[0]) => {
+    if (items.length > 0 && !window.confirm('¿Reemplazar el carrito actual con este presupuesto?')) {
+      return;
+    }
     loadQuote(quote);
   };
 
   const handleDelete = async (id: number) => {
-    await deleteQuote(id);
+    if (!window.confirm('¿Eliminar este presupuesto guardado?')) {
+      return;
+    }
+    const ok = await deleteQuote(id);
+    if (!ok) {
+      toast.error('No se pudo eliminar el presupuesto');
+    }
   };
 
   const formatDate = (dateStr: string) => {
@@ -60,7 +81,7 @@ export function SavedQuotesPanel() {
           <h2 className="text-base sm:text-lg font-semibold text-foreground flex items-center gap-2">
             <Bookmark className="w-5 h-5 text-primary" />
             Presupuestos Guardados
-            {savedQuotes.length > 0 && (
+            {isAdmin && savedQuotes.length > 0 && (
               <Badge className="ml-2">{savedQuotes.length}</Badge>
             )}
           </h2>
@@ -68,7 +89,7 @@ export function SavedQuotesPanel() {
             variant="outline"
             size="sm"
             onClick={handleSave}
-            disabled={items.length === 0 || saving}
+            disabled={items.length === 0 || saving || !isAdmin}
             className="gap-1"
           >
             {saving ? (
@@ -85,6 +106,11 @@ export function SavedQuotesPanel() {
         <div className="p-8 text-center text-muted-foreground">
           <Loader2 className="w-8 h-8 mx-auto mb-3 animate-spin opacity-50" />
           <p className="text-sm">Cargando...</p>
+        </div>
+      ) : !isAdmin ? (
+        <div className="p-8 text-center text-muted-foreground">
+          <Lock className="w-12 h-12 mx-auto mb-4 opacity-50" />
+          <p>Iniciá sesión como admin para ver los presupuestos guardados</p>
         </div>
       ) : savedQuotes.length === 0 ? (
         <div className="p-8 text-center text-muted-foreground">

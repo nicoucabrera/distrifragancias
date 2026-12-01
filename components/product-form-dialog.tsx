@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Perfume } from '@/lib/types';
 import { validateProductForm, normalizeUsdt, ProductFormData } from '@/lib/price-utils';
 import { authFetch, readApiError } from '@/lib/auth-client';
+import { useCart } from '@/lib/cart-context';
 
 interface ProductFormDialogProps {
   open: boolean;
@@ -48,6 +49,7 @@ export function ProductFormDialog({
   });
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const { addToCart } = useCart();
 
   useEffect(() => {
     if (isEditing && perfume) {
@@ -97,6 +99,7 @@ export function ProductFormDialog({
         if (!response.ok) {
           throw await readApiError(response, 'Error al actualizar el producto.');
         }
+        onSaved();
       } else if (form.saveToDb) {
         const response = await authFetch('/api/perfumes', {
           method: 'POST',
@@ -107,9 +110,22 @@ export function ProductFormDialog({
         if (!response.ok) {
           throw await readApiError(response, 'Error al guardar el producto.');
         }
+
+        // Add the persisted product (with its server id) to the cart.
+        const saved = await response.json();
+        addToCart({
+          id: saved.id ?? `${payload.marca}::${payload.nombre}`,
+          marca: saved.marca ?? payload.marca,
+          nombre: saved.nombre ?? payload.nombre,
+          usdt: saved.usdt ?? payload.usdt,
+          pesos: saved.pesos ?? payload.pesos,
+        });
+        onSaved();
+      } else {
+        // Not persisted: the primary action is adding it to the cart.
+        addToCart({ id: `${payload.marca}::${payload.nombre}`, ...payload });
       }
 
-      onSaved();
       onOpenChange(false);
     } catch (error: any) {
       setErrorMessage(error?.message || 'No se pudo procesar el producto.');

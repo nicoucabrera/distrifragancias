@@ -3,6 +3,10 @@ import {
   parseUsdt,
   formatUsdt,
   normalizeUsdt,
+  parseExchangeRate,
+  validateExchangeRate,
+  formatPercent,
+  retailPlusToUsdt,
   getUsdtNumericSqlExpression,
   calculatePrices,
   calculateDiscount,
@@ -155,5 +159,90 @@ describe('generateQuoteText', () => {
     const text = generateQuoteText(items, { nombre: '', tel: '' }, 0.30, 5000);
     expect(text).toContain('30%');
     expect(text).toContain('Plus: $5.000');
+  });
+
+  it('derives the commission label from the actual rate', () => {
+    const text = generateQuoteText(items, { nombre: '', tel: '' }, 0.20, 0, 1560);
+    expect(text).toContain('Comisión (20%)');
+  });
+
+  it('includes the retail plus in TOTAL USDT, matching the cart total', () => {
+    const text = generateQuoteText(items, { nombre: '', tel: '' }, 0.30, 5000, 1560);
+    // subtotalUsdt 131 x 1.30 = 170.30 + 5000/1560 ≈ 3.2051
+    expect(text).toContain('TOTAL USDT: 173,51');
+  });
+});
+
+describe('formatPercent', () => {
+  it('renders rates as whole percentages', () => {
+    expect(formatPercent(0.15)).toBe('15%');
+    expect(formatPercent(0.30)).toBe('30%');
+    expect(formatPercent(0.2)).toBe('20%');
+  });
+});
+
+describe('retailPlusToUsdt', () => {
+  it('converts the plus at the exchange rate', () => {
+    expect(retailPlusToUsdt(5000, 1560)).toBeCloseTo(3.2051, 4);
+  });
+
+  it('returns 0 when the rate is not usable', () => {
+    expect(retailPlusToUsdt(5000, 0)).toBe(0);
+    expect(retailPlusToUsdt(0, 1560)).toBe(0);
+  });
+});
+
+describe('parseExchangeRate', () => {
+  it('parses a plain integer rate', () => {
+    expect(parseExchangeRate('1550')).toBe(1550);
+  });
+
+  it('treats a single separator with 3 decimals as thousands grouping', () => {
+    expect(parseExchangeRate('1.550')).toBe(1550);
+    expect(parseExchangeRate('1,550')).toBe(1550);
+  });
+
+  it('parses decimal comma and decimal dot', () => {
+    expect(parseExchangeRate('1550,50')).toBe(1550.5);
+    expect(parseExchangeRate('1550.50')).toBe(1550.5);
+  });
+
+  it('parses full es-AR format (grouping dot + decimal comma)', () => {
+    expect(parseExchangeRate('1.550,50')).toBe(1550.5);
+  });
+
+  it('parses en-US format (grouping comma + decimal dot)', () => {
+    expect(parseExchangeRate('1,550.50')).toBe(1550.5);
+  });
+
+  it('keeps short decimals intact', () => {
+    expect(parseExchangeRate('26,5')).toBe(26.5);
+    expect(parseExchangeRate('1.55')).toBe(1.55);
+  });
+
+  it('returns NaN for garbage or empty input', () => {
+    expect(Number.isNaN(parseExchangeRate('abc'))).toBe(true);
+    expect(Number.isNaN(parseExchangeRate(''))).toBe(true);
+    expect(Number.isNaN(parseExchangeRate('   '))).toBe(true);
+  });
+});
+
+describe('validateExchangeRate', () => {
+  it('accepts a realistic ARS per USDT rate', () => {
+    expect(validateExchangeRate('1550')).toBeNull();
+    expect(validateExchangeRate('1.550,50')).toBeNull();
+  });
+
+  it('rejects empty input', () => {
+    expect(validateExchangeRate('')).not.toBeNull();
+  });
+
+  it('rejects rates below the plausible minimum', () => {
+    expect(validateExchangeRate('0,50')).not.toBeNull();
+    expect(validateExchangeRate('1.55')).not.toBeNull();
+  });
+
+  it('rejects absurdly high rates', () => {
+    expect(validateExchangeRate('999999')).not.toBeNull();
   });
 });

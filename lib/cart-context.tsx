@@ -4,7 +4,7 @@ import { createContext, useContext, useState, useEffect, useRef, useCallback, Re
 import { Perfume } from '@/lib/types';
 import { useRate } from '@/lib/rate-context';
 import { authFetch } from '@/lib/auth-client';
-import { calculatePrices, generateQuoteText, formatUsdt } from '@/lib/price-utils';
+import { calculatePrices, generateQuoteText, formatUsdt, retailPlusToUsdt } from '@/lib/price-utils';
 
 const CART_STORAGE_KEY = 'distrifragancias-cart';
 const CLIENT_STORAGE_KEY = 'distrifragancias-client';
@@ -45,12 +45,14 @@ interface CartContextType {
   getCommissionUSDT: () => string;
   getTotalUSDT: () => string;
   getQuoteText: () => string;
+  /** Active commission rate (0.15 wholesale, 0.30 retail). */
+  commissionRate: number;
   // Saved quotes
   savedQuotes: SavedQuote[];
   loadSavedQuotes: () => Promise<void>;
   saveCurrentQuote: () => Promise<boolean>;
   loadQuote: (quote: SavedQuote) => void;
-  deleteQuote: (id: number) => Promise<void>;
+  deleteQuote: (id: number) => Promise<boolean>;
   // Retail mode (global)
   retailMode: boolean;
   retailPlus: number;
@@ -182,16 +184,23 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const getTotalPesos = () => getPrices().totalPesos;
   const getSubtotalUSDT = () => formatUsdt(getPrices().subtotalUsdt);
   const getCommissionUSDT = () => formatUsdt(getPrices().commissionUsdt);
-  const getTotalUSDT = () => formatUsdt(getPrices().totalUsdt + (retailMode ? retailPlus / exchangeRate : 0));
+  const getTotalUSDT = () =>
+    formatUsdt(
+      getPrices().totalUsdt +
+        (retailMode ? retailPlusToUsdt(retailPlus, exchangeRate) : 0),
+    );
 
   // ── Saved Quotes ──────────────────────────────────────────
 
   const loadSavedQuotes = useCallback(async () => {
     try {
-      const res = await fetch('/api/saved-quotes');
+      const res = await fetch('/api/saved-quotes', { credentials: 'same-origin' });
       if (res.ok) {
         const data = await res.json();
-        setSavedQuotes(data);
+        setSavedQuotes(Array.isArray(data) ? data : []);
+      } else if (res.status === 401) {
+        // Quotes contain client PII and require an admin session.
+        setSavedQuotes([]);
       }
     } catch (error) {
       console.error('Failed to load saved quotes:', error);
@@ -227,19 +236,28 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setClientInfo({ nombre: quote.clientName, tel: quote.clientTel });
   }, []);
 
-  const deleteQuote = useCallback(async (id: number) => {
+  const deleteQuote = useCallback(async (id: number): Promise<boolean> => {
     try {
-      await authFetch(`/api/saved-quotes?id=${id}`, { method: 'DELETE' });
+      const res = await authFetch(`/api/saved-quotes?id=${id}`, { method: 'DELETE' });
+      if (!res.ok) return false;
       await loadSavedQuotes();
+      return true;
     } catch (error) {
       console.error('Failed to delete quote:', error);
+      return false;
     }
   }, [loadSavedQuotes]);
 
   // ── Quote Text (delegates to price-utils) ──────────────────
 
   const getQuoteText = () => {
-    return generateQuoteText(items, clientInfo, activeRate, retailMode ? retailPlus : 0);
+    return generateQuoteText(
+      items,
+      clientInfo,
+      activeRate,
+      retailMode ? retailPlus : 0,
+      exchangeRate,
+    );
   };
 
   return (
@@ -260,6 +278,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         getCommissionUSDT,
         getTotalUSDT,
         getQuoteText,
+        commissionRate: activeRate,
         savedQuotes,
         loadSavedQuotes,
         saveCurrentQuote,

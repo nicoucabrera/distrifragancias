@@ -10,6 +10,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { useRate } from '@/lib/rate-context';
+import { parseExchangeRate, validateExchangeRate } from '@/lib/price-utils';
 import { DollarSign, Pencil, Check } from 'lucide-react';
 
 export function CotizacionBadge() {
@@ -18,11 +19,9 @@ export function CotizacionBadge() {
   const [draft, setDraft] = useState(String(rate));
 
   const handleSave = () => {
-    const parsed = parseFloat(draft.replace(',', '.'));
-    if (!Number.isNaN(parsed) && parsed > 0) {
-      setRate(parsed);
-      setOpen(false);
-    }
+    if (validateExchangeRate(draft)) return;
+    setRate(parseExchangeRate(draft));
+    setOpen(false);
   };
 
   const handleOpen = (isOpen: boolean) => {

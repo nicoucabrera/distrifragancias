@@ -5,6 +5,7 @@ import {
   useContext,
   useState,
   useCallback,
+  useEffect,
   ReactNode,
 } from 'react';
 import {
@@ -20,11 +21,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Lock, Unlock } from 'lucide-react';
-import {
-  hasAdminAuth,
-  setAdminPassword,
-  clearAdminPassword,
-} from '@/lib/auth-client';
+import { ADMIN_SESSION_EXPIRED_EVENT } from '@/lib/auth-client';
 
 interface AdminContextValue {
   isAdmin: boolean;
@@ -36,11 +33,34 @@ interface AdminContextValue {
 const AdminContext = createContext<AdminContextValue | null>(null);
 
 export function AdminProvider({ children }: { children: ReactNode }) {
-  const [isAdmin, setIsAdmin] = useState(hasAdminAuth());
+  const [isAdmin, setIsAdmin] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // The session cookie is HttpOnly (unreadable from JS), so ask the server
+  // on mount whether this browser still holds a valid session.
+  useEffect(() => {
+    let cancelled = false;
+
+    fetch('/api/auth/session', { credentials: 'same-origin' })
+      .then((res) => (res.ok ? res.json() : { authenticated: false }))
+      .then((data) => {
+        if (!cancelled) setIsAdmin(Boolean(data?.authenticated));
+      })
+      .catch(() => {
+        // Session check failed — stay logged out.
+      });
+
+    const onSessionExpired = () => setIsAdmin(false);
+    window.addEventListener(ADMIN_SESSION_EXPIRED_EVENT, onSessionExpired);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener(ADMIN_SESSION_EXPIRED_EVENT, onSessionExpired);
+    };
+  }, []);
 
   // promise resolve function stored in state
   const [resolveLogin, setResolveLogin] = useState<((v: boolean) => void) | null>(null);
@@ -63,22 +83,15 @@ export function AdminProvider({ children }: { children: ReactNode }) {
     setError(null);
 
     try {
-      const encoded = btoa(`admin:${password}`);
-      const res = await fetch('/api/perfumes', {
+      // Verify credentials only — this endpoint never writes to the catalog.
+      const res = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Basic ${encoded}`,
-        },
-        body: JSON.stringify({
-          marca: '__test__',
-          nombre: '__test__',
-          usdt: '0,00',
-          pesos: 0,
-        }),
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ password }),
       });
 
-      if (res.status === 401 || res.status === 403) {
+      if (res.status === 401) {
         setError('Contraseña incorrecta.');
         setLoading(false);
         return;
@@ -90,7 +103,12 @@ export function AdminProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      setAdminPassword(password);
+      if (!res.ok) {
+        setError('No se pudo verificar la contraseña.');
+        setLoading(false);
+        return;
+      }
+
       setIsAdmin(true);
       closeLogin();
       resolveLogin?.(true);
@@ -112,7 +130,11 @@ export function AdminProvider({ children }: { children: ReactNode }) {
   }, [isAdmin]);
 
   const logout = useCallback(() => {
-    clearAdminPassword();
+    // Best-effort server-side cookie clear; local state resets regardless.
+    void fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+    }).catch(() => {});
     setIsAdmin(false);
   }, []);
 

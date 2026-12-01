@@ -1,7 +1,17 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import {
+  ADMIN_SESSION_COOKIE,
+  verifyAdminPassword,
+  verifyAdminSessionToken,
+} from './lib/session';
 
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+
+// Auth routes manage the session themselves (the password check happens
+// inside the route), so they skip the authorization step below — they are
+// still rate limited.
+const SESSION_ROUTE_ALLOWLIST = new Set(['/api/auth/login', '/api/auth/logout']);
 
 // ── Simple in-memory rate limiter ────────────────────────────
 // Resets on cold start — acceptable for an internal tool.
@@ -54,7 +64,7 @@ function getClientIp(request: NextRequest): string {
   );
 }
 
-export function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   if (!request.nextUrl.pathname.startsWith('/api/')) {
     return NextResponse.next();
   }
@@ -92,7 +102,23 @@ export function middleware(request: NextRequest) {
     );
   }
 
-  // Check Basic Auth header
+  const rateLimited = (response: NextResponse) => {
+    response.headers.set('X-RateLimit-Remaining', String(remaining));
+    return response;
+  };
+
+  if (SESSION_ROUTE_ALLOWLIST.has(request.nextUrl.pathname)) {
+    return rateLimited(NextResponse.next());
+  }
+
+  // Preferred: HttpOnly session cookie issued by POST /api/auth/login.
+  const sessionToken = request.cookies.get(ADMIN_SESSION_COOKIE)?.value;
+  if (await verifyAdminSessionToken(sessionToken, ADMIN_PASSWORD)) {
+    return rateLimited(NextResponse.next());
+  }
+
+  // Fallback: Basic Auth header (curl / API consumers). Compared in
+  // constant time via hashed digests.
   const authHeader = request.headers.get('authorization');
   if (!authHeader || !authHeader.startsWith('Basic ')) {
     return NextResponse.json(
@@ -104,10 +130,22 @@ export function middleware(request: NextRequest) {
     );
   }
 
-  const decoded = atob(authHeader.slice(6));
-  const [, password] = decoded.split(':');
+  let password = '';
+  try {
+    const decoded = atob(authHeader.slice(6));
+    const colon = decoded.indexOf(':');
+    password = colon >= 0 ? decoded.slice(colon + 1) : '';
+  } catch {
+    return NextResponse.json(
+      { error: 'No autorizado. Iniciá sesión como admin.' },
+      {
+        status: 401,
+        headers: { 'WWW-Authenticate': 'Basic realm="Admin"' },
+      },
+    );
+  }
 
-  if (password !== ADMIN_PASSWORD) {
+  if (!(await verifyAdminPassword(password, ADMIN_PASSWORD))) {
     return NextResponse.json(
       { error: 'Contraseña incorrecta.' },
       {
@@ -117,9 +155,7 @@ export function middleware(request: NextRequest) {
     );
   }
 
-  const response = NextResponse.next();
-  response.headers.set('X-RateLimit-Remaining', String(remaining));
-  return response;
+  return rateLimited(NextResponse.next());
 }
 
 export const config = {
