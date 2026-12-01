@@ -5,6 +5,8 @@ import {
   normalizeUsdt,
   parseExchangeRate,
   validateExchangeRate,
+  formatPercent,
+  retailPlusToUsdt,
   getUsdtNumericSqlExpression,
   calculatePrices,
   calculateDiscount,
@@ -157,6 +159,36 @@ describe('generateQuoteText', () => {
     const text = generateQuoteText(items, { nombre: '', tel: '' }, 0.30, 5000);
     expect(text).toContain('30%');
     expect(text).toContain('Plus: $5.000');
+  });
+
+  it('derives the commission label from the actual rate', () => {
+    const text = generateQuoteText(items, { nombre: '', tel: '' }, 0.20, 0, 1560);
+    expect(text).toContain('Comisión (20%)');
+  });
+
+  it('includes the retail plus in TOTAL USDT, matching the cart total', () => {
+    const text = generateQuoteText(items, { nombre: '', tel: '' }, 0.30, 5000, 1560);
+    // subtotalUsdt 131 x 1.30 = 170.30 + 5000/1560 ≈ 3.2051
+    expect(text).toContain('TOTAL USDT: 173,51');
+  });
+});
+
+describe('formatPercent', () => {
+  it('renders rates as whole percentages', () => {
+    expect(formatPercent(0.15)).toBe('15%');
+    expect(formatPercent(0.30)).toBe('30%');
+    expect(formatPercent(0.2)).toBe('20%');
+  });
+});
+
+describe('retailPlusToUsdt', () => {
+  it('converts the plus at the exchange rate', () => {
+    expect(retailPlusToUsdt(5000, 1560)).toBeCloseTo(3.2051, 4);
+  });
+
+  it('returns 0 when the rate is not usable', () => {
+    expect(retailPlusToUsdt(5000, 0)).toBe(0);
+    expect(retailPlusToUsdt(0, 1560)).toBe(0);
   });
 });
 

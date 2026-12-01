@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { useCart } from '@/lib/cart-context';
+import { formatPercent } from '@/lib/price-utils';
 import { ShoppingCart, Minus, Plus, Trash2, Copy, Check, X, Store } from 'lucide-react';
 
 export function Cart() {
@@ -25,6 +26,7 @@ export function Cart() {
     retailPlus,
     toggleRetailMode,
     setRetailPlus,
+    commissionRate,
   } = useCart();
   const [copied, setCopied] = useState(false);
 
@@ -141,7 +143,7 @@ export function Cart() {
                 </div>
               </div>
               <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">Comision ({retailMode ? '30%' : '15%'})</span>
+                <span className="text-muted-foreground">Comision ({formatPercent(commissionRate)})</span>
                 <div className="text-right">
                   <span className="font-medium text-accent">${getCommissionPesos().toLocaleString('es-AR')}</span>
                   <span className="text-muted-foreground text-xs ml-1">({getCommissionUSDT()} USDT)</span>
@@ -190,7 +192,7 @@ export function Cart() {
               onClick={toggleRetailMode}
             >
               <Store className="w-4 h-4" />
-              {retailMode ? 'Por menor (30%)' : 'Por menor'}
+              {retailMode ? `Por menor (${formatPercent(commissionRate)})` : 'Por menor'}
             </Button>
 
             {retailMode && (

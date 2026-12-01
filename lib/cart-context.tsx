@@ -4,7 +4,7 @@ import { createContext, useContext, useState, useEffect, useRef, useCallback, Re
 import { Perfume } from '@/lib/types';
 import { useRate } from '@/lib/rate-context';
 import { authFetch } from '@/lib/auth-client';
-import { calculatePrices, generateQuoteText, formatUsdt } from '@/lib/price-utils';
+import { calculatePrices, generateQuoteText, formatUsdt, retailPlusToUsdt } from '@/lib/price-utils';
 
 const CART_STORAGE_KEY = 'distrifragancias-cart';
 const CLIENT_STORAGE_KEY = 'distrifragancias-client';
@@ -45,6 +45,8 @@ interface CartContextType {
   getCommissionUSDT: () => string;
   getTotalUSDT: () => string;
   getQuoteText: () => string;
+  /** Active commission rate (0.15 wholesale, 0.30 retail). */
+  commissionRate: number;
   // Saved quotes
   savedQuotes: SavedQuote[];
   loadSavedQuotes: () => Promise<void>;
@@ -182,7 +184,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const getTotalPesos = () => getPrices().totalPesos;
   const getSubtotalUSDT = () => formatUsdt(getPrices().subtotalUsdt);
   const getCommissionUSDT = () => formatUsdt(getPrices().commissionUsdt);
-  const getTotalUSDT = () => formatUsdt(getPrices().totalUsdt + (retailMode ? retailPlus / exchangeRate : 0));
+  const getTotalUSDT = () =>
+    formatUsdt(
+      getPrices().totalUsdt +
+        (retailMode ? retailPlusToUsdt(retailPlus, exchangeRate) : 0),
+    );
 
   // ── Saved Quotes ──────────────────────────────────────────
 
@@ -242,7 +248,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
   // ── Quote Text (delegates to price-utils) ──────────────────
 
   const getQuoteText = () => {
-    return generateQuoteText(items, clientInfo, activeRate, retailMode ? retailPlus : 0);
+    return generateQuoteText(
+      items,
+      clientInfo,
+      activeRate,
+      retailMode ? retailPlus : 0,
+      exchangeRate,
+    );
   };
 
   return (
@@ -263,6 +275,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         getCommissionUSDT,
         getTotalUSDT,
         getQuoteText,
+        commissionRate: activeRate,
         savedQuotes,
         loadSavedQuotes,
         saveCurrentQuote,

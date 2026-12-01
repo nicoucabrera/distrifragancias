@@ -151,6 +151,26 @@ export function calculatePrices(
   };
 }
 
+/**
+ * USDT value of the retail plus. Single source of truth shared by the cart
+ * total and the copied quote so both always show the same number.
+ */
+export function retailPlusToUsdt(
+  retailPlusPesos: number,
+  exchangeRate: number,
+): number {
+  if (retailPlusPesos <= 0 || exchangeRate <= 0) return 0;
+  return retailPlusPesos / exchangeRate;
+}
+
+/**
+ * Render a commission rate as a label, e.g. 0.15 -> "15%".
+ * Derived from the rate — never hardcoded.
+ */
+export function formatPercent(rate: number): string {
+  return `${Math.round(rate * 100)}%`;
+}
+
 // ── Discount Calculations ────────────────────────────────────
 
 export interface DiscountResult {
@@ -242,10 +262,13 @@ export function generateQuoteText(
   clientInfo: { nombre: string; tel: string },
   commissionRate: number,
   retailPlusPesos: number,
+  exchangeRate: number = 0,
 ): string {
   const prices = calculatePrices(items, commissionRate, retailPlusPesos);
   const date = new Date().toLocaleDateString('es-AR');
-  const ratePercent = commissionRate === 0.30 ? '30%' : '15%';
+  const ratePercent = formatPercent(commissionRate);
+  const totalUsdt =
+    prices.totalUsdt + retailPlusToUsdt(retailPlusPesos, exchangeRate);
 
   let text = `━━━━━━━━━━━━━━━━━━━━━━\n`;
   text += `DISTRIFRAGANCIAS\n`;
@@ -278,7 +301,7 @@ export function generateQuoteText(
   }
   text += `────────────────────────\n`;
   text += `TOTAL: $${prices.totalPesos.toLocaleString('es-AR')}\n`;
-  text += `TOTAL USDT: ${formatUsdt(prices.totalUsdt)}\n`;
+  text += `TOTAL USDT: ${formatUsdt(totalUsdt)}\n`;
   text += `━━━━━━━━━━━━━━━━━━━━━━\n`;
   text += `Gracias por su compra!\n`;
 
