@@ -343,7 +343,6 @@ export function PerfumeSearch() {
         onOpenChange={setDiscountDialogOpen}
         perfume={discountPerfume}
         exchangeRate={rate}
-        onSaved={() => {}}
       />
     </div>
   );

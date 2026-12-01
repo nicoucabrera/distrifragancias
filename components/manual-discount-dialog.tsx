@@ -9,13 +9,15 @@ import { Tag } from 'lucide-react';
 import { Perfume } from '@/lib/types';
 import { parseUsdt, formatUsdt, calculateDiscount, validateDiscount } from '@/lib/price-utils';
 import { authFetch, readApiError } from '@/lib/auth-client';
+import { notifyDiscountsChanged } from '@/lib/events';
 
 interface ManualDiscountDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   perfume: Perfume | null;
   exchangeRate: number;
-  onSaved: () => void;
+  /** Optional extra callback; the dialog already notifies listeners via events. */
+  onSaved?: () => void;
 }
 
 export function ManualDiscountDialog({
@@ -73,7 +75,8 @@ export function ManualDiscountDialog({
         throw await readApiError(response, 'No se pudo agregar el descuento.');
       }
 
-      onSaved();
+      onSaved?.();
+      notifyDiscountsChanged();
       onOpenChange(false);
       setAmount('');
     } catch (err: any) {
