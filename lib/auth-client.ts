@@ -2,10 +2,14 @@
 
 /**
  * Authenticated fetch wrapper for write API routes.
- * The admin password is stored in localStorage after first successful auth.
+ *
+ * The admin session is an HttpOnly cookie issued by POST /api/auth/login.
+ * Nothing sensitive is stored in the browser: JavaScript cannot read the
+ * cookie, so XSS cannot exfiltrate a credential.
  */
 
-const AUTH_STORAGE_KEY = 'distrifragancias-admin-auth';
+/** Dispatched when the server reports the session is gone or invalid. */
+export const ADMIN_SESSION_EXPIRED_EVENT = 'distrifragancias:admin-session-expired';
 
 export async function readApiError(response: Response, fallback: string): Promise<Error> {
   const text = await response.text();
@@ -34,51 +38,15 @@ export async function readApiError(response: Response, fallback: string): Promis
   return new Error(text);
 }
 
-function getStoredAuth(): string | null {
-  try {
-    return localStorage.getItem(AUTH_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function setAdminPassword(password: string): void {
-  const encoded = btoa(`admin:${password}`);
-  try {
-    localStorage.setItem(AUTH_STORAGE_KEY, encoded);
-  } catch {
-    // localStorage unavailable
-  }
-}
-
-export function clearAdminPassword(): void {
-  try {
-    localStorage.removeItem(AUTH_STORAGE_KEY);
-  } catch {
-    // ignore
-  }
-}
-
-export function hasAdminAuth(): boolean {
-  return getStoredAuth() !== null;
-}
-
 export async function authFetch(
   url: string,
   options: RequestInit = {}
 ): Promise<Response> {
-  const auth = getStoredAuth();
-  const headers = new Headers(options.headers);
+  const response = await fetch(url, { ...options, credentials: 'same-origin' });
 
-  if (auth) {
-    headers.set('Authorization', `Basic ${auth}`);
-  }
-
-  const response = await fetch(url, { ...options, headers });
-
-  // If auth is invalid or stale, clear it so the user must log in again.
-  if (response.status === 401 || response.status === 403) {
-    clearAdminPassword();
+  // The session cookie expired or was revoked — tell listeners to reset UI.
+  if (response.status === 401 && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(ADMIN_SESSION_EXPIRED_EVENT));
   }
 
   return response;
