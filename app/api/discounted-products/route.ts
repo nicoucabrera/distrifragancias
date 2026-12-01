@@ -1,5 +1,16 @@
 import { NextResponse } from 'next/server';
 import { pool, ensureWinnersTable } from '@/lib/db';
+import {
+  discountQuantitySchema,
+  lotteryWinnersSchema,
+  manualDiscountSchema,
+} from '@/lib/schemas';
+
+/**
+ * Lottery discounts expire at the end of the day they were generated
+ * (filter on read); manual discounts stay until explicitly cleared.
+ * Note: CURDATE() uses the database session timezone.
+ */
 
 export async function GET() {
   try {
@@ -19,6 +30,7 @@ export async function GET() {
         quantity,
         is_manual as isManual
       FROM discounted_winners
+      WHERE is_manual = TRUE OR DATE(created_at) = CURDATE()
       ORDER BY is_manual ASC, created_at DESC
     `);
 
@@ -48,14 +60,15 @@ export async function POST(req: Request) {
     }
 
     // Manual discount: add a single product to daily discounts
-    if (body?.manual === true) {
-      const product = body.product;
-      if (!product?.id || !product?.discountUsdt) {
+    if (body && typeof body === 'object' && !Array.isArray(body) && (body as any).manual === true) {
+      const parsed = manualDiscountSchema.safeParse(body);
+      if (!parsed.success) {
         return NextResponse.json(
           { error: 'Missing product or discountUsdt for manual discount' },
           { status: 400 }
         );
       }
+      const product = parsed.data.product;
 
       // Check if this product already has a discount (manual or lottery)
       const [existing] = await pool.query(
@@ -69,7 +82,7 @@ export async function POST(req: Request) {
         );
       }
 
-      const discountUsdt = parseFloat(product.discountUsdt);
+      const discountUsdt = parseFloat(String(product.discountUsdt).replace(',', '.'));
       const discountPesos = product.discountPesos ?? 0;
       const finalUsdt = product.finalUsdt ?? '0';
       const finalPesos = product.finalPesos ?? 0;
@@ -102,7 +115,8 @@ export async function POST(req: Request) {
 
     // Lottery mode: the body must be an array of winners — validate BEFORE
     // touching the database so a malformed request can never wipe the draw.
-    if (!Array.isArray(body)) {
+    const parsedWinners = lotteryWinnersSchema.safeParse(body);
+    if (!parsedWinners.success) {
       return NextResponse.json(
         { error: 'Body must be an array of lottery winners' },
         { status: 400 }
@@ -117,7 +131,7 @@ export async function POST(req: Request) {
 
       await conn.query('DELETE FROM discounted_winners WHERE is_manual = FALSE');
 
-      for (const product of body) {
+      for (const product of parsedWinners.data) {
         await conn.query(
           `
           INSERT INTO discounted_winners (
@@ -166,15 +180,16 @@ export async function PATCH(req: Request) {
     await ensureWinnersTable();
 
     const body = await req.json();
-    const productId = body.productId?.toString();
-    const quantity = Number(body.quantity ?? -1);
 
-    if (!productId || quantity < 0) {
+    const parsed = discountQuantitySchema.safeParse(body);
+    if (!parsed.success) {
       return NextResponse.json(
         { error: 'Invalid product or quantity' },
         { status: 400 }
       );
     }
+    const productId = parsed.data.productId.toString();
+    const quantity = parsed.data.quantity;
 
     const [result] = await pool.query(
       'UPDATE discounted_winners SET quantity = ? WHERE product_id = ?',

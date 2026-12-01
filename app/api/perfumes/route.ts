@@ -10,6 +10,7 @@ import {
   getUsdtNumericSqlExpression,
   parseExchangeRate,
 } from '@/lib/price-utils';
+import { bulkPriceSchema, productCreateSchema, productUpdateSchema } from '@/lib/schemas';
 
 function normalizeUsdt(value: string) {
   const parsed = parseFloat(value.replace(',', '.'));
@@ -28,18 +29,6 @@ function resolvePerfumeId(perfume: { id?: number | string; marca: string; nombre
   }
   return `${perfume.marca}::${perfume.nombre}`;
 }
-
-function getIdFromBody(body: any) {
-  if (body.id == null) return null;
-  if (typeof body.id === 'number') return body.id;
-  if (typeof body.id === 'string' && body.id.trim() !== '') {
-    const numeric = Number(body.id);
-    if (!Number.isNaN(numeric)) return numeric;
-    return body.id;
-  }
-  return null;
-}
-
 export async function GET(request: Request) {
   try {
     await ensurePerfumesTable();
@@ -115,12 +104,17 @@ export async function POST(request: Request) {
     await ensurePerfumesTable();
     const hasId = await tableHasIdColumn();
     const body = await request.json();
-    const marca = String(body.marca || '').trim();
-    const nombre = String(body.nombre || '').trim();
-    const usdt = normalizeUsdt(String(body.usdt || '').trim());
-    const pesos = parseInt(body.pesos, 10);
 
-    if (!marca || !nombre || !usdt || Number.isNaN(pesos) || pesos < 0) {
+    const parsed = productCreateSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Datos inválidos. Marca, nombre, USDT y pesos son obligatorios.' }, { status: 400 });
+    }
+    const marca = parsed.data.marca;
+    const nombre = parsed.data.nombre;
+    const usdt = normalizeUsdt(parsed.data.usdt);
+    const pesos = parsed.data.pesos;
+
+    if (!usdt) {
       return NextResponse.json({ error: 'Datos inválidos. Marca, nombre, USDT y pesos son obligatorios.' }, { status: 400 });
     }
 
@@ -131,10 +125,9 @@ export async function POST(request: Request) {
 
     let responseId: string | number = `${marca}::${nombre}`;
     if (hasId) {
-      const [maxRows] = await pool.query('SELECT MAX(id) as maxId FROM PERFUMES');
-      const maxId = Array.isArray(maxRows) && maxRows.length > 0 ? Number((maxRows[0] as any).maxId || 0) : 0;
-      responseId = maxId + 1;
-      await pool.query('INSERT INTO PERFUMES (id, marca, nombre, usdt, pesos) VALUES (?, ?, ?, ?, ?)', [responseId, marca, nombre, usdt, pesos]);
+      // id is AUTO_INCREMENT: let MySQL assign it (no MAX(id)+1 race).
+      const [result] = await pool.query('INSERT INTO PERFUMES (marca, nombre, usdt, pesos) VALUES (?, ?, ?, ?)', [marca, nombre, usdt, pesos]);
+      responseId = (result as any).insertId;
     } else {
       await pool.query('INSERT INTO PERFUMES (marca, nombre, usdt, pesos) VALUES (?, ?, ?, ?)', [marca, nombre, usdt, pesos]);
     }
@@ -149,12 +142,20 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     await ensurePerfumesTable();
-    const body = await request.json();
+    const rawBody = await request.json();
+
+    const parsed = bulkPriceSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: 'El monto a multiplicar es inválido.' },
+        { status: 400 },
+      );
+    }
 
     const factor =
-      typeof body.factor === 'number'
-        ? body.factor
-        : parseExchangeRate(String(body.factor ?? ''));
+      typeof parsed.data.factor === 'number'
+        ? parsed.data.factor
+        : parseExchangeRate(String(parsed.data.factor));
 
     if (
       !Number.isFinite(factor) ||
@@ -168,7 +169,7 @@ export async function PATCH(request: Request) {
     }
 
     // Preview mode: report how many rows a real run would touch.
-    if (body.dryRun === true) {
+    if (parsed.data.dryRun === true) {
       const [countRows] = await pool.query(
         'SELECT COUNT(*) as total FROM PERFUMES',
       );
@@ -214,13 +215,18 @@ export async function PUT(request: Request) {
     await ensurePerfumesTable();
     const hasId = await tableHasIdColumn();
     const body = await request.json();
-    const rawId = getIdFromBody(body);
-    const marca = String(body.marca || '').trim();
-    const nombre = String(body.nombre || '').trim();
-    const usdt = normalizeUsdt(String(body.usdt || '').trim());
-    const pesos = parseInt(body.pesos, 10);
 
-    if (!rawId || !marca || !nombre || !usdt || Number.isNaN(pesos) || pesos < 0) {
+    const parsed = productUpdateSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Datos inválidos. Marca, nombre, USDT y pesos son obligatorios.' }, { status: 400 });
+    }
+    const rawId = parsed.data.id;
+    const marca = parsed.data.marca;
+    const nombre = parsed.data.nombre;
+    const usdt = normalizeUsdt(parsed.data.usdt);
+    const pesos = parsed.data.pesos;
+
+    if (!usdt) {
       return NextResponse.json({ error: 'Datos inválidos. Marca, nombre, USDT y pesos son obligatorios.' }, { status: 400 });
     }
 

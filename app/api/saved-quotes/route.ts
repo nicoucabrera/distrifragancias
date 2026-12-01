@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { pool, ensureSavedQuotesTable } from '@/lib/db';
 import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from '@/lib/session';
+import { savedQuoteSchema } from '@/lib/schemas';
 
 /**
  * Saved quotes contain client PII (name, phone, purchased items), so they
@@ -56,18 +57,19 @@ export async function POST(req: Request) {
     await ensureSavedQuotesTable();
 
     const body = await req.json();
-    const { clientName, clientTel, items } = body;
 
-    if (!clientName || !items || !Array.isArray(items) || items.length === 0) {
+    const parsed = savedQuoteSchema.safeParse(body);
+    if (!parsed.success) {
       return NextResponse.json(
         { error: 'clientName and items array are required' },
         { status: 400 }
       );
     }
+    const { clientName, clientTel, items } = parsed.data;
 
     const [result] = await pool.query(
       `INSERT INTO saved_quotes (client_name, client_tel, items) VALUES (?, ?, ?)`,
-      [clientName, clientTel || '', JSON.stringify(items)]
+      [clientName, clientTel, JSON.stringify(items)]
     );
 
     return NextResponse.json({

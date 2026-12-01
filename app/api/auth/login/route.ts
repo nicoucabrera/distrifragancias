@@ -6,6 +6,7 @@ import {
   createAdminSessionToken,
   verifyAdminPassword,
 } from '@/lib/session';
+import { loginSchema } from '@/lib/schemas';
 
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 
@@ -24,7 +25,8 @@ export async function POST(request: Request) {
   let password = '';
   try {
     const body = await request.json();
-    password = typeof body?.password === 'string' ? body.password : '';
+    const parsed = loginSchema.safeParse(body);
+    password = parsed.success ? parsed.data.password : '';
   } catch {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
   }
