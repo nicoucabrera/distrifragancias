@@ -37,10 +37,18 @@ export async function POST(req: Request) {
   try {
     await ensureWinnersTable();
 
-    const body = await req.json();
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: 'Invalid JSON body' },
+        { status: 400 }
+      );
+    }
 
     // Manual discount: add a single product to daily discounts
-    if (body.manual === true) {
+    if (body?.manual === true) {
       const product = body.product;
       if (!product?.id || !product?.discountUsdt) {
         return NextResponse.json(
@@ -92,33 +100,54 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, manual: true });
     }
 
-    // Lottery mode: delete only lottery discounts, preserve manual ones
-    await pool.query('DELETE FROM discounted_winners WHERE is_manual = FALSE');
-
-    // Insert new lottery winners
-    for (const product of body) {
-      await pool.query(
-        `
-        INSERT INTO discounted_winners (
-          product_id, marca, nombre, usdt, pesos,
-          discount_usdt, discount_pesos, final_usdt, final_pesos,
-          quantity, is_manual
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE)
-        `,
-        [
-          product.id?.toString(),
-          product.marca,
-          product.nombre,
-          product.usdt,
-          product.pesos,
-          product.discountUsdt,
-          product.discountPesos,
-          product.finalUsdt,
-          product.finalPesos,
-          product.quantity ?? 0,
-        ]
+    // Lottery mode: the body must be an array of winners — validate BEFORE
+    // touching the database so a malformed request can never wipe the draw.
+    if (!Array.isArray(body)) {
+      return NextResponse.json(
+        { error: 'Body must be an array of lottery winners' },
+        { status: 400 }
       );
+    }
+
+    // Replace the lottery set atomically: manual discounts are preserved and
+    // a failing insert rolls back instead of leaving the table half-wiped.
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+
+      await conn.query('DELETE FROM discounted_winners WHERE is_manual = FALSE');
+
+      for (const product of body) {
+        await conn.query(
+          `
+          INSERT INTO discounted_winners (
+            product_id, marca, nombre, usdt, pesos,
+            discount_usdt, discount_pesos, final_usdt, final_pesos,
+            quantity, is_manual
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE)
+          `,
+          [
+            product.id?.toString(),
+            product.marca,
+            product.nombre,
+            product.usdt,
+            product.pesos,
+            product.discountUsdt,
+            product.discountPesos,
+            product.finalUsdt,
+            product.finalPesos,
+            product.quantity ?? 0,
+          ]
+        );
+      }
+
+      await conn.commit();
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
     }
 
     return NextResponse.json({ success: true });
