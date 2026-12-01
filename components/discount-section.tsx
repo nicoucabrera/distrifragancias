@@ -57,11 +57,12 @@ export function DiscountSection() {
       throw new Error(`Failed to load valid perfumes: ${response.status}`);
     }
     const data = await response.json();
-    if (!Array.isArray(data)) {
+    if (!Array.isArray(data?.items)) {
       throw new Error('Invalid perfume response');
     }
+    const items = data.items as Perfume[];
 
-    return (data as Perfume[]).map((perfume) => ({
+    return items.map((perfume) => ({
       ...perfume,
       id: perfume.id ?? `${perfume.marca}::${perfume.nombre}`,
     }));

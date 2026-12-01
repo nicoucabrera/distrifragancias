@@ -4,12 +4,13 @@ import { useState, useEffect, useCallback } from 'react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Search, Plus, ShoppingCart, Filter, X, Pencil, RefreshCw, Tag, Download, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, Plus, ShoppingCart, Filter, X, Pencil, RefreshCw, Tag, Download, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import { Perfume } from '@/lib/types';
 import { useCart } from '@/lib/cart-context';
 import { useRate } from '@/lib/rate-context';
 import { useAdmin } from '@/lib/admin-context';
 import { normalizeUsdt } from '@/lib/price-utils';
+import { authFetch } from '@/lib/auth-client';
 import { ProductFormDialog } from '@/components/product-form-dialog';
 import { PriceUpdateDialog } from '@/components/price-update-dialog';
 import { ManualDiscountDialog } from '@/components/manual-discount-dialog';
@@ -22,6 +23,7 @@ export function PerfumeSearch() {
   const [selectedMarca, setSelectedMarca] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [perfumes, setPerfumes] = useState<Perfume[]>([]);
+  const [total, setTotal] = useState(0);
   const [marcas, setMarcas] = useState<string[]>([]);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [page, setPage] = useState(0);
@@ -49,9 +51,10 @@ export function PerfumeSearch() {
       const response = await fetch(`/api/perfumes?${params.toString()}`, { cache: 'no-store' });
       if (!response.ok) throw new Error(`Failed to load perfumes: ${response.status}`);
       const data = await response.json();
+      const items: Perfume[] = Array.isArray(data?.items) ? data.items : [];
 
       const seen = new Set<string | number>();
-      const perfumesWithIds = (Array.isArray(data) ? data : []).reduce<Perfume[]>((acc, p: any) => {
+      const perfumesWithIds = items.reduce<Perfume[]>((acc, p: any) => {
         const id = p.id ?? `${p.marca}-${p.nombre}`.toLowerCase().replace(/\s+/g, '-');
         if (seen.has(id)) return acc;
         seen.add(id);
@@ -59,9 +62,11 @@ export function PerfumeSearch() {
         return acc;
       }, []);
       setPerfumes(perfumesWithIds);
+      setTotal(typeof data?.total === 'number' ? data.total : items.length);
     } catch (error) {
       console.error('Error loading perfumes:', error);
       setPerfumes([]);
+      setTotal(0);
     }
   }, [search, selectedMarca, page]);
 
@@ -79,6 +84,14 @@ export function PerfumeSearch() {
   useEffect(() => {
     setPage(0);
   }, [search, selectedMarca]);
+
+  // If the current page became empty (e.g. items deleted on the last page),
+  // step back instead of trapping the user on a blank page.
+  useEffect(() => {
+    if (page > 0 && perfumes.length === 0) {
+      setPage((p) => Math.max(0, p - 1));
+    }
+  }, [page, perfumes.length]);
 
   useEffect(() => {
     const timer = setTimeout(loadPerfumes, 250);
@@ -120,13 +133,51 @@ export function PerfumeSearch() {
     setPriceDialogOpen(true);
   };
 
+  const handleDeleteProduct = async (perfume: Perfume) => {
+    const ok = await requireAdmin();
+    if (!ok) return;
+
+    if (!window.confirm(`¿Eliminar "${perfume.nombre}" (${perfume.marca}) del catálogo?`)) {
+      return;
+    }
+
+    try {
+      const response = await authFetch(
+        `/api/perfumes?id=${encodeURIComponent(String(perfume.id))}`,
+        { method: 'DELETE' },
+      );
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error || `HTTP ${response.status}`);
+      }
+      toast.success('Producto eliminado del catálogo');
+      await loadPerfumes();
+    } catch (error: any) {
+      console.error('Error deleting perfume:', error);
+      toast.error(error?.message || 'No se pudo eliminar el producto');
+    }
+  };
+
   const handleDownloadPdf = async () => {
     setGeneratingPdf(true);
     try {
-      const response = await fetch('/api/perfumes?limit=10000', { cache: 'no-store' });
-      if (!response.ok) throw new Error('Error al cargar los productos');
-      const data = await response.json();
-      const allPerfumes: Perfume[] = Array.isArray(data) ? data : [];
+      // Page through the catalog so the export covers every product even
+      // when the server clamps `limit` below the catalog size.
+      const PDF_PAGE_SIZE = 5000;
+      const allPerfumes: Perfume[] = [];
+      let offset = 0;
+      let serverTotal = 0;
+      for (;;) {
+        const response = await fetch(`/api/perfumes?limit=${PDF_PAGE_SIZE}&offset=${offset}`, { cache: 'no-store' });
+        if (!response.ok) throw new Error('Error al cargar los productos');
+        const data = await response.json();
+        const batch: Perfume[] = Array.isArray(data?.items) ? data.items : [];
+        serverTotal = typeof data?.total === 'number' ? data.total : 0;
+        allPerfumes.push(...batch);
+        offset += PDF_PAGE_SIZE;
+        if (batch.length < PDF_PAGE_SIZE) break;
+        if (serverTotal > 0 && allPerfumes.length >= serverTotal) break;
+      }
       if (allPerfumes.length === 0) return;
 
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -245,7 +296,7 @@ export function PerfumeSearch() {
         </div>
 
         <p className="text-sm text-muted-foreground mt-4">
-          {perfumes.length} perfume{perfumes.length !== 1 ? 's' : ''} encontrado{perfumes.length !== 1 ? 's' : ''}
+          {total} perfume{total !== 1 ? 's' : ''} encontrado{total !== 1 ? 's' : ''}
         </p>
       </div>
 
@@ -281,6 +332,9 @@ export function PerfumeSearch() {
                     <Button variant="ghost" size="icon" onClick={() => openDiscount(perfume)} aria-label="Agregar descuento manual" className="text-amber-600 hover:text-amber-700 hover:bg-amber-50" title="Agregar descuento manual">
                       <Tag className="h-4 w-4" />
                     </Button>
+                    <Button variant="ghost" size="icon" onClick={() => handleDeleteProduct(perfume)} aria-label="Eliminar producto" className="text-destructive hover:text-destructive hover:bg-destructive/10" title="Eliminar producto">
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
                     <Button size="icon" onClick={() => addToCart(perfume)} aria-label="Agregar al carrito">
                       <ShoppingCart className="h-4 w-4" />
                     </Button>
@@ -292,8 +346,9 @@ export function PerfumeSearch() {
         )}
       </div>
 
-      {/* Pagination */}
-      {perfumes.length === PAGE_SIZE && (
+      {/* Pagination — stays reachable whenever there is a previous page to
+          return to or a full page suggesting more results ahead. */}
+      {(page > 0 || perfumes.length === PAGE_SIZE) && (
         <div className="flex items-center justify-between p-4 border-t border-border">
           <Button
             variant="outline"

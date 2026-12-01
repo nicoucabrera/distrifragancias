@@ -80,6 +80,18 @@ export async function GET(request: Request) {
     const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const selectColumns = hasId ? 'id, ' : '';
     const query = `SELECT ${selectColumns}MARCA as marca, NOMBRE as nombre, USDT as usdt, PESOS as pesos FROM PERFUMES ${whereClause} ORDER BY MARCA, NOMBRE LIMIT ? OFFSET ?`;
+
+    // Server-side total so the UI can report the real catalog size instead
+    // of the current page's row count.
+    const [countRows] = await pool.query(
+      `SELECT COUNT(*) as total FROM PERFUMES ${whereClause}`,
+      params,
+    );
+    const total =
+      Array.isArray(countRows) && countRows.length > 0
+        ? Number((countRows[0] as any).total || 0)
+        : 0;
+
     params.push(limit, offset);
 
     const [rows] = await pool.query(query, params);
@@ -91,7 +103,7 @@ export async function GET(request: Request) {
       pesos: perfume.pesos,
     }));
 
-    return NextResponse.json(perfumes);
+    return NextResponse.json({ items: perfumes, total });
   } catch (error) {
     console.error('Failed to load perfumes:', error);
     return NextResponse.json({ error: 'No se pudo cargar el catálogo de perfumes.' }, { status: 500 });
@@ -248,5 +260,47 @@ export async function PUT(request: Request) {
   } catch (error) {
     console.error('Failed to update perfume:', error);
     return NextResponse.json({ error: 'No se pudo actualizar el perfume en la base de datos.' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    await ensurePerfumesTable();
+    const hasId = await tableHasIdColumn();
+    const url = new URL(request.url);
+    const rawId = url.searchParams.get('id');
+
+    if (!rawId) {
+      return NextResponse.json({ error: 'ID inválido para eliminación.' }, { status: 400 });
+    }
+
+    let whereClause = '';
+    let params: Array<string | number> = [];
+
+    if (rawId.includes('::')) {
+      // Synthetic id for rows without an id column: marca::nombre.
+      const [marca, ...rest] = rawId.split('::');
+      whereClause = 'MARCA = ? AND NOMBRE = ?';
+      params = [marca, rest.join('::')];
+    } else {
+      const numericId = Number(rawId);
+      if (hasId && !Number.isNaN(numericId)) {
+        whereClause = 'id = ?';
+        params = [numericId];
+      } else {
+        return NextResponse.json({ error: 'ID inválido para eliminación.' }, { status: 400 });
+      }
+    }
+
+    const [result] = await pool.query(`DELETE FROM PERFUMES WHERE ${whereClause}`, params);
+    const affectedRows = (result as any).affectedRows ?? 0;
+    if (affectedRows === 0) {
+      return NextResponse.json({ error: 'Producto no encontrado.' }, { status: 404 });
+    }
+
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error('Failed to delete perfume:', error);
+    return NextResponse.json({ error: 'No se pudo eliminar el perfume de la base de datos.' }, { status: 500 });
   }
 }
