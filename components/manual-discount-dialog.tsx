@@ -10,6 +10,7 @@ import { Perfume } from '@/lib/types';
 import { parseUsdt, formatUsdt, calculateDiscount, validateDiscount } from '@/lib/price-utils';
 import { authFetch, readApiError } from '@/lib/auth-client';
 import { notifyDiscountsChanged } from '@/lib/events';
+import { toast } from 'sonner';
 
 interface ManualDiscountDialogProps {
   open: boolean;
@@ -80,7 +81,9 @@ export function ManualDiscountDialog({
       onOpenChange(false);
       setAmount('');
     } catch (err: any) {
-      setError(err?.message || 'No se pudo agregar el descuento.');
+      const message = err?.message || 'No se pudo agregar el descuento.';
+      setError(message);
+      toast.error(message);
     } finally {
       setSaving(false);
     }

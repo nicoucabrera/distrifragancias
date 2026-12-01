@@ -11,6 +11,7 @@ import { useRate } from '@/lib/rate-context';
 import { authFetch } from '@/lib/auth-client';
 import { useAdmin } from '@/lib/admin-context';
 import { DISCOUNTS_CHANGED_EVENT } from '@/lib/events';
+import { toast } from 'sonner';
 
 export function DiscountSection() {
   const [discountedProducts, setDiscountedProducts] = useState<DiscountedPerfume[]>([]);
@@ -95,6 +96,7 @@ export function DiscountSection() {
     if (!response.ok) {
       const body = await response.text();
       console.error(`Failed to update discounted product quantity: ${response.status} ${body}`);
+      toast.error('No se pudo actualizar el stock del descuento');
       return false;
     }
 
@@ -164,12 +166,17 @@ export function DiscountSection() {
       }
     } catch (error) {
       console.error('Error generating discounted products:', error);
+      toast.error('No se pudieron generar los descuentos');
     }
   };
 
   const clearDiscounts = async () => {
     const ok = await requireAdmin();
     if (!ok) return;
+
+    if (!window.confirm('¿Eliminar todos los descuentos del día? Incluye los descuentos manuales.')) {
+      return;
+    }
 
     try {
       const response = await authFetch('/api/discounted-products?all=true', { method: 'DELETE' });
@@ -180,6 +187,7 @@ export function DiscountSection() {
       setDiscountedProducts([]);
     } catch (error) {
       console.error('Error clearing discounts:', error);
+      toast.error('No se pudieron limpiar los descuentos');
     }
   };
 

@@ -60,7 +60,16 @@ export function Cart() {
             )}
           </h2>
           {items.length > 0 && (
-            <Button variant="ghost" size="sm" onClick={clearCart} className="text-destructive hover:text-destructive">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                if (window.confirm('¿Vaciar el carrito? Se perderán todos los productos agregados.')) {
+                  clearCart();
+                }
+              }}
+              className="text-destructive hover:text-destructive"
+            >
               <Trash2 className="w-4 h-4 mr-1" />
               Vaciar
             </Button>

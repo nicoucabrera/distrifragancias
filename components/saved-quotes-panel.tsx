@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useCart } from '@/lib/cart-context';
 import { useAdmin } from '@/lib/admin-context';
+import { toast } from 'sonner';
 import {
   Bookmark,
   BookmarkCheck,
@@ -39,16 +40,28 @@ export function SavedQuotesPanel() {
 
   const handleSave = async () => {
     setSaving(true);
-    await saveCurrentQuote();
+    const ok = await saveCurrentQuote();
     setSaving(false);
+    if (!ok) {
+      toast.error('No se pudo guardar el presupuesto');
+    }
   };
 
   const handleLoad = (quote: typeof savedQuotes[0]) => {
+    if (items.length > 0 && !window.confirm('¿Reemplazar el carrito actual con este presupuesto?')) {
+      return;
+    }
     loadQuote(quote);
   };
 
   const handleDelete = async (id: number) => {
-    await deleteQuote(id);
+    if (!window.confirm('¿Eliminar este presupuesto guardado?')) {
+      return;
+    }
+    const ok = await deleteQuote(id);
+    if (!ok) {
+      toast.error('No se pudo eliminar el presupuesto');
+    }
   };
 
   const formatDate = (dateStr: string) => {

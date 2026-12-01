@@ -52,7 +52,7 @@ interface CartContextType {
   loadSavedQuotes: () => Promise<void>;
   saveCurrentQuote: () => Promise<boolean>;
   loadQuote: (quote: SavedQuote) => void;
-  deleteQuote: (id: number) => Promise<void>;
+  deleteQuote: (id: number) => Promise<boolean>;
   // Retail mode (global)
   retailMode: boolean;
   retailPlus: number;
@@ -236,12 +236,15 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setClientInfo({ nombre: quote.clientName, tel: quote.clientTel });
   }, []);
 
-  const deleteQuote = useCallback(async (id: number) => {
+  const deleteQuote = useCallback(async (id: number): Promise<boolean> => {
     try {
-      await authFetch(`/api/saved-quotes?id=${id}`, { method: 'DELETE' });
+      const res = await authFetch(`/api/saved-quotes?id=${id}`, { method: 'DELETE' });
+      if (!res.ok) return false;
       await loadSavedQuotes();
+      return true;
     } catch (error) {
       console.error('Failed to delete quote:', error);
+      return false;
     }
   }, [loadSavedQuotes]);
 

@@ -13,6 +13,7 @@ import { normalizeUsdt } from '@/lib/price-utils';
 import { ProductFormDialog } from '@/components/product-form-dialog';
 import { PriceUpdateDialog } from '@/components/price-update-dialog';
 import { ManualDiscountDialog } from '@/components/manual-discount-dialog';
+import { toast } from 'sonner';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
@@ -167,6 +168,7 @@ export function PerfumeSearch() {
       doc.save(`catalogo-perfumes-${dateStr.replace(/\//g, '-')}.pdf`);
     } catch (error) {
       console.error('Error generating PDF:', error);
+      toast.error('No se pudo generar el PDF del catálogo');
     } finally {
       setGeneratingPdf(false);
     }
