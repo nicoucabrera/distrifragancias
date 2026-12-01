@@ -120,4 +120,17 @@ export async function ensureSavedQuotesTable() {
   ensuredTables.add('saved_quotes');
 }
 
+export async function ensurePriceUpdateLogTable() {
+  if (ensuredTables.has('price_update_log')) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS price_update_log (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      factor DECIMAL(12,4) NOT NULL,
+      affected_rows INT NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+  ensuredTables.add('price_update_log');
+}
+
 export { pool };

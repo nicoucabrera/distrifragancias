@@ -1,6 +1,15 @@
 import { NextResponse } from 'next/server';
-import { pool, queryWithRetry, ensurePerfumesTable } from '@/lib/db';
-import { getUsdtNumericSqlExpression } from '@/lib/price-utils';
+import {
+  pool,
+  ensurePerfumesTable,
+  ensurePriceUpdateLogTable,
+} from '@/lib/db';
+import {
+  EXCHANGE_RATE_MAX,
+  EXCHANGE_RATE_MIN,
+  getUsdtNumericSqlExpression,
+  parseExchangeRate,
+} from '@/lib/price-utils';
 
 function normalizeUsdt(value: string) {
   const parsed = parseFloat(value.replace(',', '.'));
@@ -129,20 +138,59 @@ export async function PATCH(request: Request) {
   try {
     await ensurePerfumesTable();
     const body = await request.json();
-    const factor = parseFloat(String(body.factor).replace(',', '.'));
 
-    if (Number.isNaN(factor) || factor <= 0) {
-      return NextResponse.json({ error: 'El monto a multiplicar es inválido.' }, { status: 400 });
+    const factor =
+      typeof body.factor === 'number'
+        ? body.factor
+        : parseExchangeRate(String(body.factor ?? ''));
+
+    if (
+      !Number.isFinite(factor) ||
+      factor < EXCHANGE_RATE_MIN ||
+      factor > EXCHANGE_RATE_MAX
+    ) {
+      return NextResponse.json(
+        { error: 'El monto a multiplicar es inválido.' },
+        { status: 400 },
+      );
     }
 
-    const [result] = await queryWithRetry(
-      `UPDATE PERFUMES SET PESOS = ROUND(${getUsdtNumericSqlExpression()} * ?)`,
-      [factor],
-    );
+    // Preview mode: report how many rows a real run would touch.
+    if (body.dryRun === true) {
+      const [countRows] = await pool.query(
+        'SELECT COUNT(*) as total FROM PERFUMES',
+      );
+      const total =
+        Array.isArray(countRows) && countRows.length > 0
+          ? Number((countRows[0] as any).total || 0)
+          : 0;
+      return NextResponse.json({ dryRun: true, total, factor });
+    }
 
-    const affectedRows = (result as any).affectedRows ?? 0;
+    await ensurePriceUpdateLogTable();
 
-    return NextResponse.json({ updated: affectedRows, factor });
+    // Rewrite of every price: single transaction with an audit row, so a
+    // failure never leaves a half-applied update and every run is traceable.
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [result] = await conn.query(
+        `UPDATE PERFUMES SET PESOS = ROUND(${getUsdtNumericSqlExpression()} * ?)`,
+        [factor],
+      );
+      const affectedRows = (result as any).affectedRows ?? 0;
+      await conn.query(
+        'INSERT INTO price_update_log (factor, affected_rows) VALUES (?, ?)',
+        [factor, affectedRows],
+      );
+      await conn.commit();
+      return NextResponse.json({ updated: affectedRows, factor });
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
+    }
   } catch (error) {
     console.error('Failed to bulk update prices:', error);
     return NextResponse.json({ error: 'No se pudieron actualizar los precios.' }, { status: 500 });

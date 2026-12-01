@@ -3,6 +3,8 @@ import {
   parseUsdt,
   formatUsdt,
   normalizeUsdt,
+  parseExchangeRate,
+  validateExchangeRate,
   getUsdtNumericSqlExpression,
   calculatePrices,
   calculateDiscount,
@@ -155,5 +157,60 @@ describe('generateQuoteText', () => {
     const text = generateQuoteText(items, { nombre: '', tel: '' }, 0.30, 5000);
     expect(text).toContain('30%');
     expect(text).toContain('Plus: $5.000');
+  });
+});
+
+describe('parseExchangeRate', () => {
+  it('parses a plain integer rate', () => {
+    expect(parseExchangeRate('1550')).toBe(1550);
+  });
+
+  it('treats a single separator with 3 decimals as thousands grouping', () => {
+    expect(parseExchangeRate('1.550')).toBe(1550);
+    expect(parseExchangeRate('1,550')).toBe(1550);
+  });
+
+  it('parses decimal comma and decimal dot', () => {
+    expect(parseExchangeRate('1550,50')).toBe(1550.5);
+    expect(parseExchangeRate('1550.50')).toBe(1550.5);
+  });
+
+  it('parses full es-AR format (grouping dot + decimal comma)', () => {
+    expect(parseExchangeRate('1.550,50')).toBe(1550.5);
+  });
+
+  it('parses en-US format (grouping comma + decimal dot)', () => {
+    expect(parseExchangeRate('1,550.50')).toBe(1550.5);
+  });
+
+  it('keeps short decimals intact', () => {
+    expect(parseExchangeRate('26,5')).toBe(26.5);
+    expect(parseExchangeRate('1.55')).toBe(1.55);
+  });
+
+  it('returns NaN for garbage or empty input', () => {
+    expect(Number.isNaN(parseExchangeRate('abc'))).toBe(true);
+    expect(Number.isNaN(parseExchangeRate(''))).toBe(true);
+    expect(Number.isNaN(parseExchangeRate('   '))).toBe(true);
+  });
+});
+
+describe('validateExchangeRate', () => {
+  it('accepts a realistic ARS per USDT rate', () => {
+    expect(validateExchangeRate('1550')).toBeNull();
+    expect(validateExchangeRate('1.550,50')).toBeNull();
+  });
+
+  it('rejects empty input', () => {
+    expect(validateExchangeRate('')).not.toBeNull();
+  });
+
+  it('rejects rates below the plausible minimum', () => {
+    expect(validateExchangeRate('0,50')).not.toBeNull();
+    expect(validateExchangeRate('1.55')).not.toBeNull();
+  });
+
+  it('rejects absurdly high rates', () => {
+    expect(validateExchangeRate('999999')).not.toBeNull();
   });
 });
