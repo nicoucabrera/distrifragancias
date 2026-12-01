@@ -1,9 +1,5 @@
 import { NextResponse } from 'next/server';
-import {
-  pool,
-  ensurePerfumesTable,
-  ensurePriceUpdateLogTable,
-} from '@/lib/db';
+import { pool, ensureSchema } from '@/lib/db';
 import {
   EXCHANGE_RATE_MAX,
   EXCHANGE_RATE_MIN,
@@ -31,7 +27,7 @@ function resolvePerfumeId(perfume: { id?: number | string; marca: string; nombre
 }
 export async function GET(request: Request) {
   try {
-    await ensurePerfumesTable();
+    await ensureSchema();
     const hasId = await tableHasIdColumn();
     const url = new URL(request.url);
     const search = url.searchParams.get('search')?.trim() ?? '';
@@ -101,7 +97,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    await ensurePerfumesTable();
+    await ensureSchema();
     const hasId = await tableHasIdColumn();
     const body = await request.json();
 
@@ -141,7 +137,7 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    await ensurePerfumesTable();
+    await ensureSchema();
     const rawBody = await request.json();
 
     const parsed = bulkPriceSchema.safeParse(rawBody);
@@ -180,7 +176,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ dryRun: true, total, factor });
     }
 
-    await ensurePriceUpdateLogTable();
+    await ensureSchema();
 
     // Rewrite of every price: single transaction with an audit row, so a
     // failure never leaves a half-applied update and every run is traceable.
@@ -212,7 +208,7 @@ export async function PATCH(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    await ensurePerfumesTable();
+    await ensureSchema();
     const hasId = await tableHasIdColumn();
     const body = await request.json();
 
@@ -271,7 +267,7 @@ export async function PUT(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    await ensurePerfumesTable();
+    await ensureSchema();
     const hasId = await tableHasIdColumn();
     const url = new URL(request.url);
     const rawId = url.searchParams.get('id');

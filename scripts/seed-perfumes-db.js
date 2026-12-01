@@ -34,17 +34,15 @@ async function main() {
   });
 
   try {
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS PERFUMES (
-        id INT PRIMARY KEY,
-        marca VARCHAR(255) NOT NULL,
-        nombre VARCHAR(1024) NOT NULL,
-        usdt VARCHAR(32) NOT NULL,
-        pesos INT NOT NULL,
-        INDEX idx_nombre (nombre(255)),
-        INDEX idx_marca (marca(255))
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-    `);
+    // Schema ownership lives in lib/migrations.ts: start the app once (any
+    // request applies pending migrations) before seeding a fresh database.
+    const [tables] = await pool.query("SHOW TABLES LIKE 'PERFUMES'");
+    if (!Array.isArray(tables) || tables.length === 0) {
+      console.error(
+        'PERFUMES table does not exist. Start the app once so migrations create the schema, then run this script again.'
+      );
+      process.exit(1);
+    }
 
     const rows = perfumes.map(p => [p.id, p.marca, p.nombre, p.usdt, p.pesos]);
     const batchSize = 100;

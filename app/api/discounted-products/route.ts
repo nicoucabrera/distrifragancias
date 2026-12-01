@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { pool, ensureWinnersTable } from '@/lib/db';
+import { pool, ensureSchema } from '@/lib/db';
 import {
   discountQuantitySchema,
   lotteryWinnersSchema,
@@ -14,7 +14,7 @@ import {
 
 export async function GET() {
   try {
-    await ensureWinnersTable();
+    await ensureSchema();
 
     const [rows] = await pool.query(`
       SELECT 
@@ -47,7 +47,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    await ensureWinnersTable();
+    await ensureSchema();
 
     let body: any;
     try {
@@ -177,7 +177,7 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   try {
-    await ensureWinnersTable();
+    await ensureSchema();
 
     const body = await req.json();
 
@@ -212,7 +212,7 @@ export async function PATCH(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
-    await ensureWinnersTable();
+    await ensureSchema();
 
     const url = new URL(req.url);
     const productId = url.searchParams.get('productId');

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { pool, ensureSavedQuotesTable } from '@/lib/db';
+import { pool, ensureSchema } from '@/lib/db';
 import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from '@/lib/session';
 import { savedQuoteSchema } from '@/lib/schemas';
 
@@ -23,7 +23,7 @@ export async function GET() {
   }
 
   try {
-    await ensureSavedQuotesTable();
+    await ensureSchema();
 
     const [rows] = await pool.query(`
       SELECT
@@ -54,7 +54,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    await ensureSavedQuotesTable();
+    await ensureSchema();
 
     const body = await req.json();
 
@@ -87,7 +87,7 @@ export async function POST(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
-    await ensureSavedQuotesTable();
+    await ensureSchema();
 
     const url = new URL(req.url);
     const id = url.searchParams.get('id');
