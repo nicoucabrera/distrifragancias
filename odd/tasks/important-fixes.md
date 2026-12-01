@@ -93,7 +93,7 @@ versioned mechanism (decision needed — see Log).
 | T11 | S11 | B4 | inline | done | `49e2372` |
 | T12 | S12 | B4 | inline | done | `49e2372` |
 | T13 | S13 | B4 | inline | done | `49e2372` |
-| T14 | S14 | BLOCKED | — | needs user decision | |
+| T14 | S14 | — | inline | done | `87fa505` |
 
 Route note: sub-agent delegation is permission-denied in this session
 (`permission.rejected: subagent`), so all units run inline.
@@ -108,4 +108,5 @@ Route note: sub-agent delegation is permission-denied in this session
 - L6 (B3): `GET /api/perfumes` now returns `{ items, total }` — a contract change to an in-repo-only consumer set (perfume-search ×2, discount-section; all updated in the same commit). Pagination stays visible when `page > 0`, empty pages step back automatically, count shows the server total. PDF export pages with limit 5000 + offset. New `DELETE /api/perfumes` (id or `marca::nombre`, 404 on missing) with confirm + toast row button; middleware already covers non-GET writes. Tests 56/56, `tsc` 0.
 - L7 (B4): `lib/schemas.ts` zod schemas wired into perfumes POST/PUT/PATCH, discounted-products POST/PATCH, saved-quotes POST, auth login. S12: insert without explicit id, use `insertId` (AUTO_INCREMENT confirmed in `lib/db.ts:63`). S11: read filter `is_manual = TRUE OR DATE(created_at) = CURDATE()` (DB session timezone — noted in code). Honest note: the 16 schema tests were written AFTER the implementation, so RED was not observed for S13 (deviation); S11/S12 are DB-dependent and have no test harness here.
 - L8 (final verification): `pnpm test` 72/72, `tsc --noEmit` exit 0, `pnpm build` exit 0 (all 9 routes + proxy). Branch `fix/critical-issues` has 13 commits, tree clean apart from this doc before its commit.
-- L9: T14 (versioned migrations) remains BLOCKED on the user's choice of mechanism (hand-rolled SQL files vs drizzle/knex vs keep ensure*()).
+- L9: T14 (versioned migrations) was unblocked by the user's message "haz lo que tu creas recomendable para lo que es el proyecto" — orchestrator picked hand-rolled versioned migrations over drizzle/knex (no new dependency for a project this size).
+- L10 (T14): RED `lib/migrations.test.ts` (module missing) → GREEN `lib/migrations.ts` ordered registry + `schema_migrations` ledger + memoized `ensureSchema()` replacing the four `ensure*()` helpers. Deviation from the stated plan: SQL lives in the TS registry instead of `migrations/*.sql` files because serverless builds (Vercel-style, no config present but `@vercel/analytics` is used) do not bundle unreferenced files — same single-source guarantee, no runtime `fs`. Migration 5 also converts a non-AUTO_INCREMENT `id` to AUTO_INCREMENT (the old seed script created `id INT PRIMARY KEY`, which would break insert-without-id). Seed script no longer owns DDL. Tests 79/79, `tsc` 0, `pnpm build` 0.
