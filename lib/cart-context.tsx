@@ -188,10 +188,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const loadSavedQuotes = useCallback(async () => {
     try {
-      const res = await fetch('/api/saved-quotes');
+      const res = await fetch('/api/saved-quotes', { credentials: 'same-origin' });
       if (res.ok) {
         const data = await res.json();
-        setSavedQuotes(data);
+        setSavedQuotes(Array.isArray(data) ? data : []);
+      } else if (res.status === 401) {
+        // Quotes contain client PII and require an admin session.
+        setSavedQuotes([]);
       }
     } catch (error) {
       console.error('Failed to load saved quotes:', error);

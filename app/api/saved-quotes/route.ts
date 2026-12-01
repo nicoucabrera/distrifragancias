@@ -1,7 +1,26 @@
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { pool, ensureSavedQuotesTable } from '@/lib/db';
+import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from '@/lib/session';
+
+/**
+ * Saved quotes contain client PII (name, phone, purchased items), so they
+ * are only returned to an authenticated admin session.
+ */
+async function hasAdminSession(): Promise<boolean> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(ADMIN_SESSION_COOKIE)?.value;
+  return verifyAdminSessionToken(token, process.env.ADMIN_PASSWORD);
+}
 
 export async function GET() {
+  if (!(await hasAdminSession())) {
+    return NextResponse.json(
+      { error: 'No autorizado. Iniciá sesión como admin.' },
+      { status: 401 },
+    );
+  }
+
   try {
     await ensureSavedQuotesTable();
 
